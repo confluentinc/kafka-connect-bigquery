@@ -19,6 +19,7 @@
 
 package com.wepay.kafka.connect.bigquery.config;
 
+import com.google.cloud.bigquery.LegacySQLTypeName;
 import com.google.cloud.bigquery.TimePartitioning;
 import com.wepay.kafka.connect.bigquery.SinkPropertiesFactory;
 import com.wepay.kafka.connect.bigquery.convert.BigQueryRecordConverter;
@@ -73,6 +74,34 @@ public class BigQuerySinkConfigTest {
     BigQuerySinkConfig testConfig = new BigQuerySinkConfig(configProperties);
 
     assertTrue(testConfig.getRecordConverter() instanceof BigQueryRecordConverter);
+  }
+
+  @Test
+  public void testDefaultBigQueryDecimalType() {
+    Map<String, String> configProperties = propertiesFactory.getProperties();
+    BigQuerySinkConfig testConfig = new BigQuerySinkConfig(configProperties);
+    assertEquals(LegacySQLTypeName.FLOAT, testConfig.getBigQueryDecimalType());
+  }
+
+  @Test
+  public void testValidBigQueryDecimalType() {
+    Map<String, String> configProperties = propertiesFactory.getProperties();
+    configProperties.put(
+        BigQuerySinkConfig.BIGQUERY_DECIMAL_TYPE_CONFIG,
+        LegacySQLTypeName.NUMERIC.toString());
+    BigQuerySinkConfig testConfig = new BigQuerySinkConfig(configProperties);
+    assertEquals(LegacySQLTypeName.NUMERIC, testConfig.getBigQueryDecimalType());
+  }
+
+  @Test(expected = ConfigException.class)
+  public void testInvalidBigQueryDecimalType() {
+    Map<String, String> badConfigProperties = propertiesFactory.getProperties();
+    // INTEGER is a real BigQuery type but is not a supported decimal mapping; it must be rejected
+    // rather than silently accepted.
+    badConfigProperties.put(
+        BigQuerySinkConfig.BIGQUERY_DECIMAL_TYPE_CONFIG,
+        LegacySQLTypeName.INTEGER.toString());
+    new BigQuerySinkConfig(badConfigProperties);
   }
 
   @Test(expected = ConfigException.class)
