@@ -34,6 +34,11 @@ import java.math.BigDecimal;
  */
 public class KafkaLogicalConverters {
 
+  // The Decimal converter is registered here with the default FLOAT mapping so the global,
+  // JVM-wide registry always resolves the Decimal logical type. The actual, user-configured
+  // decimal mapping is applied per-converter instance (see BigQueryRecordConverter and
+  // BigQuerySchemaConverter) so that per-connector configuration is never stored in this
+  // shared registry, where concurrent connectors would otherwise clobber each other's setting.
   static {
     LogicalConverterRegistry.register(Date.LOGICAL_NAME, new DateConverter());
     LogicalConverterRegistry.register(Decimal.LOGICAL_NAME, new DecimalConverter());
@@ -61,11 +66,11 @@ public class KafkaLogicalConverters {
   }
 
   /**
-   * Class for converting Kafka decimal logical types to Bigquery floating points.
+   * Class for converting Kafka decimal logical types to BigQuery.
    */
   public static class DecimalConverter extends LogicalTypeConverter {
     /**
-     * Create a new DecimalConverter.
+     * Create a new DecimalConverter with default FLOAT mapping.
      */
     public DecimalConverter() {
       super(Decimal.LOGICAL_NAME,
@@ -73,10 +78,19 @@ public class KafkaLogicalConverters {
             LegacySQLTypeName.FLOAT);
     }
 
+    public DecimalConverter(LegacySQLTypeName bqType) {
+      super(Decimal.LOGICAL_NAME,
+            Schema.Type.BYTES,
+            bqType);
+    }
+
     @Override
-    public BigDecimal convert(Object kafkaConnectObject) {
-      // cast to get ClassCastException
-      return (BigDecimal) kafkaConnectObject;
+    public Object convert(Object kafkaConnectObject) {
+      BigDecimal value = (BigDecimal) kafkaConnectObject;
+      if (getBQSchemaType() == LegacySQLTypeName.STRING) {
+        return value.toPlainString();
+      }
+      return value;
     }
   }
 

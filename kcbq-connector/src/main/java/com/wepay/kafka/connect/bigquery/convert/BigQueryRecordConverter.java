@@ -20,12 +20,14 @@
 package com.wepay.kafka.connect.bigquery.convert;
 
 import com.google.cloud.bigquery.InsertAllRequest.RowToInsert;
+import com.google.cloud.bigquery.LegacySQLTypeName;
 import com.wepay.kafka.connect.bigquery.api.KafkaSchemaRecordType;
 import com.wepay.kafka.connect.bigquery.convert.logicaltype.DebeziumLogicalConverters;
 import com.wepay.kafka.connect.bigquery.convert.logicaltype.KafkaLogicalConverters;
 import com.wepay.kafka.connect.bigquery.convert.logicaltype.LogicalConverterRegistry;
 import com.wepay.kafka.connect.bigquery.convert.logicaltype.LogicalTypeConverter;
 import com.wepay.kafka.connect.bigquery.exception.ConversionConnectException;
+import org.apache.kafka.connect.data.Decimal;
 import org.apache.kafka.connect.data.Field;
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.Struct;
@@ -55,6 +57,7 @@ public class BigQueryRecordConverter implements RecordConverter<Map<String, Obje
           );
   private final boolean shouldConvertSpecialDouble;
   private boolean shouldConvertDebeziumTimestampToInteger;
+  private final LogicalTypeConverter decimalConverter;
 
   static {
     // force registration
@@ -63,8 +66,15 @@ public class BigQueryRecordConverter implements RecordConverter<Map<String, Obje
   }
 
   public BigQueryRecordConverter(boolean shouldConvertDoubleSpecial, boolean shouldConvertDebeziumTimestampToInteger) {
+    this(shouldConvertDoubleSpecial, shouldConvertDebeziumTimestampToInteger, LegacySQLTypeName.FLOAT);
+  }
+
+  public BigQueryRecordConverter(boolean shouldConvertDoubleSpecial,
+                                 boolean shouldConvertDebeziumTimestampToInteger,
+                                 LegacySQLTypeName decimalType) {
     this.shouldConvertSpecialDouble = shouldConvertDoubleSpecial;
     this.shouldConvertDebeziumTimestampToInteger = shouldConvertDebeziumTimestampToInteger;
+    this.decimalConverter = new KafkaLogicalConverters.DecimalConverter(decimalType);
   }
 
   /**
@@ -230,13 +240,25 @@ public class BigQueryRecordConverter implements RecordConverter<Map<String, Obje
 
   private Object convertLogical(Object kafkaConnectObject,
                                 Schema kafkaConnectSchema) {
-    LogicalTypeConverter converter =
-        LogicalConverterRegistry.getConverter(kafkaConnectSchema.name());
+    LogicalTypeConverter converter = logicalConverterFor(kafkaConnectSchema.name());
 
     if(shouldConvertDebeziumTimestampToInteger && converter instanceof DebeziumLogicalConverters.TimestampConverter) {
       return (Long) kafkaConnectObject;
     }
     return converter.convert(kafkaConnectObject);
+  }
+
+  /**
+   * Resolve the converter for a logical type. The Decimal converter is resolved from this
+   * instance's configured decimal type rather than the shared global registry, so that the
+   * user-configured BigQuery decimal mapping is applied without leaking per-connector state into
+   * JVM-wide shared state.
+   */
+  private LogicalTypeConverter logicalConverterFor(String logicalTypeName) {
+    if (Decimal.LOGICAL_NAME.equals(logicalTypeName)) {
+      return decimalConverter;
+    }
+    return LogicalConverterRegistry.getConverter(logicalTypeName);
   }
 
   /**
