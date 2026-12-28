@@ -24,10 +24,6 @@ global_job_config:
   prologue:
     commands:
       - checkout
-      - export GOOGLE_APPLICATION_CREDENTIALS=/tmp/gcp-key.json
-      - . vault-get-secret connect/kcbq_gcp --secret-key=GOOGLE_APPLICATION_CREDENTIALS --save-as=$GOOGLE_APPLICATION_CREDENTIALS
-      - export KCBQ_TEST_KEYFILE=/tmp/kcbq-test-keyfile.json
-      - . vault-get-secret connect/kcbq_gcp --secret-key=KCBQ_TEST_KEYFILE --save-as=$KCBQ_TEST_KEYFILE
       - sem-version java 11
       - . cache-maven restore
 
@@ -42,6 +38,11 @@ blocks:
         - name: Test
           commands:
             - . sem-pint -c
+            # A short-lived key that Vault creates for this job
+            - export KCBQ_TEST_KEYFILE=/tmp/kcbq-test-keyfile.json
+            - export GOOGLE_APPLICATION_CREDENTIALS=$KCBQ_TEST_KEYFILE
+            - . vault-setup --version v3 --role kafka-connect-bigquery
+            - bash .semaphore/gcp_test_key.sh mint
             - mvn -Pjenkins -U -Dmaven.wagon.http.retryHandler.count=10 --batch-mode --no-transfer-progress clean verify install dependency:analyze validate
             - export TRIVY_DISABLE_VEX_NOTICE=true
             - trivy version
@@ -54,6 +55,8 @@ blocks:
       epilogue:
         always:
           commands:
+            # Makes Vault delete the key: GCP allows only 10 keys per service account
+            - bash .semaphore/gcp_test_key.sh revoke || true
             - . publish-test-results
             - artifact push workflow target/test-results
             - artifact push workflow target
