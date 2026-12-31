@@ -29,7 +29,11 @@ import com.wepay.kafka.connect.bigquery.convert.logicaltype.LogicalTypeConverter
 import com.wepay.kafka.connect.bigquery.exception.ConversionConnectException;
 
 import com.wepay.kafka.connect.bigquery.utils.FieldNameSanitizer;
+import org.apache.kafka.connect.data.Decimal;
 import org.apache.kafka.connect.data.Schema;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -54,6 +58,8 @@ public class BigQuerySchemaConverter implements SchemaConverter<com.google.cloud
    * The name of the field that contains values keys from a converted Kafka Connect map.
    */
   public static final String MAP_VALUE_FIELD_NAME = "value";
+
+  private static final Logger logger = LoggerFactory.getLogger(BigQuerySchemaConverter.class);
 
   private static final Map<Schema.Type, LegacySQLTypeName> PRIMITIVE_TYPE_MAP;
 
@@ -85,6 +91,7 @@ public class BigQuerySchemaConverter implements SchemaConverter<com.google.cloud
 
   private final boolean allFieldsNullable;
   private final boolean sanitizeFieldNames;
+  private final LogicalTypeConverter decimalConverter;
 
   // visible for testing
   BigQuerySchemaConverter(boolean allFieldsNullable) {
@@ -92,8 +99,15 @@ public class BigQuerySchemaConverter implements SchemaConverter<com.google.cloud
   }
 
   public BigQuerySchemaConverter(boolean allFieldsNullable, boolean sanitizeFieldNames) {
+    this(allFieldsNullable, sanitizeFieldNames, LegacySQLTypeName.FLOAT);
+  }
+
+  public BigQuerySchemaConverter(boolean allFieldsNullable,
+                                 boolean sanitizeFieldNames,
+                                 LegacySQLTypeName decimalType) {
     this.allFieldsNullable = allFieldsNullable;
     this.sanitizeFieldNames = sanitizeFieldNames;
+    this.decimalConverter = new KafkaLogicalConverters.DecimalConverter(decimalType);
   }
 
   /**
@@ -268,9 +282,23 @@ public class BigQuerySchemaConverter implements SchemaConverter<com.google.cloud
 
   private com.google.cloud.bigquery.Field.Builder convertLogical(Schema kafkaConnectSchema,
                                                                  String fieldName) {
-    LogicalTypeConverter converter =
-        LogicalConverterRegistry.getConverter(kafkaConnectSchema.name());
+    LogicalTypeConverter converter = logicalConverterFor(kafkaConnectSchema.name());
     converter.checkEncodingType(kafkaConnectSchema.type());
+    DecimalTypeWarnings.warnIfScaleExceeded(
+        logger, kafkaConnectSchema, fieldName, converter.getBQSchemaType());
     return com.google.cloud.bigquery.Field.newBuilder(fieldName, converter.getBQSchemaType());
+  }
+
+  /**
+   * Resolve the converter for a logical type. The Decimal converter is resolved from this
+   * instance's configured decimal type rather than the shared global registry, so that the
+   * user-configured BigQuery decimal mapping is applied without leaking per-connector state into
+   * JVM-wide shared state.
+   */
+  private LogicalTypeConverter logicalConverterFor(String logicalTypeName) {
+    if (Decimal.LOGICAL_NAME.equals(logicalTypeName)) {
+      return decimalConverter;
+    }
+    return LogicalConverterRegistry.getConverter(logicalTypeName);
   }
 }

@@ -19,6 +19,7 @@
 
 package com.wepay.kafka.connect.bigquery.config;
 
+import com.google.cloud.bigquery.LegacySQLTypeName;
 import com.google.cloud.bigquery.Schema;
 import com.google.cloud.bigquery.TimePartitioning;
 import com.wepay.kafka.connect.bigquery.GcpClientBuilder;
@@ -506,6 +507,30 @@ public class BigQuerySinkConfig extends AbstractConfig {
           + TIME_PARTITIONING_TYPE_NONE + "' to create non-partitioned tables. "
           + "Existing tables will not be altered to use this partitioning type.";
 
+  public static final String BIGQUERY_DECIMAL_TYPE_CONFIG = "bigQueryDecimalType";
+  private static final ConfigDef.Type BIGQUERY_DECIMAL_TYPE_TYPE = ConfigDef.Type.STRING;
+  public static final String BIGQUERY_DECIMAL_TYPE_DEFAULT = LegacySQLTypeName.FLOAT.toString();
+  private static final ConfigDef.Importance BIGQUERY_DECIMAL_TYPE_IMPORTANCE = ConfigDef.Importance.LOW;
+  private static final List<String> BIGQUERY_DECIMAL_TYPE_VALUES = Stream.of(
+        LegacySQLTypeName.FLOAT, LegacySQLTypeName.NUMERIC, LegacySQLTypeName.BIGNUMERIC,
+        LegacySQLTypeName.STRING)
+      .map(LegacySQLTypeName::toString)
+      .collect(Collectors.toList());
+  private static final String BIGQUERY_DECIMAL_TYPE_DOC =
+      "The BigQuery type to use for Kafka Connect Decimal fields. "
+      + "FLOAT (default) maps to BigQuery FLOAT64 (a 64-bit double); it supports the widest range "
+      + "but may lose precision. "
+      + "NUMERIC and BIGNUMERIC preserve precision up to a scale of 9 and 38 respectively. "
+      + "BigQuery rejects values whose scale exceeds the column's scale (both streaming inserts and "
+      + "batch load jobs fail), so records with a larger scale will not be written. When the "
+      + "connector creates or updates a table (automatic table creation / schema update), it logs a "
+      + "warning if a Decimal field's scale exceeds the chosen type; for pre-created tables this "
+      + "check does not run, and such values are instead surfaced by BigQuery's write-time "
+      + "rejection. Note this covers scale only, not overall magnitude: a value may still be "
+      + "rejected if its integer part exceeds the type's precision. "
+      + "STRING preserves all values regardless of scale but requires explicit casts for arithmetic "
+      + "in queries.";
+
   public static final String BIGQUERY_PARTITION_EXPIRATION_CONFIG = "partitionExpirationMs";
   private static final ConfigDef.Type BIGQUERY_PARTITION_EXPIRATION_TYPE = ConfigDef.Type.LONG;
   private static final String BIGQUERY_PARTITION_EXPIRATION_DEFAULT = null;
@@ -827,6 +852,13 @@ public class BigQuerySinkConfig extends AbstractConfig {
               }
             }
         ).define(
+            BIGQUERY_DECIMAL_TYPE_CONFIG,
+            BIGQUERY_DECIMAL_TYPE_TYPE,
+            BIGQUERY_DECIMAL_TYPE_DEFAULT,
+            ConfigDef.ValidString.in(BIGQUERY_DECIMAL_TYPE_VALUES.toArray(new String[0])),
+            BIGQUERY_DECIMAL_TYPE_IMPORTANCE,
+            BIGQUERY_DECIMAL_TYPE_DOC
+        ).define(
             BIGQUERY_PARTITION_EXPIRATION_CONFIG,
             BIGQUERY_PARTITION_EXPIRATION_TYPE,
             BIGQUERY_PARTITION_EXPIRATION_DEFAULT,
@@ -941,7 +973,8 @@ public class BigQuerySinkConfig extends AbstractConfig {
   public SchemaConverter<Schema> getSchemaConverter() {
     return new BigQuerySchemaConverter(
         getBoolean(ALL_BQ_FIELDS_NULLABLE_CONFIG),
-        getBoolean(SANITIZE_FIELD_NAME_CONFIG));
+        getBoolean(SANITIZE_FIELD_NAME_CONFIG),
+        getBigQueryDecimalType());
   }
 
   /**
@@ -949,7 +982,10 @@ public class BigQuerySinkConfig extends AbstractConfig {
    * @return a {@link RecordConverter} for BigQuery.
    */
   public RecordConverter<Map<String, Object>> getRecordConverter() {
-    return new BigQueryRecordConverter(getBoolean(CONVERT_DOUBLE_SPECIAL_VALUES_CONFIG), getBoolean(CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER_CONFIG));
+    return new BigQueryRecordConverter(
+        getBoolean(CONVERT_DOUBLE_SPECIAL_VALUES_CONFIG),
+        getBoolean(CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER_CONFIG),
+        getBigQueryDecimalType());
   }
 
   /**
@@ -1076,6 +1112,14 @@ public class BigQuerySinkConfig extends AbstractConfig {
       topic2TableMap.put(topic, table);
     }
     return topic2TableMap.isEmpty() ? null : topic2TableMap;
+  }
+
+  /**
+   * Returns the BigQuery column type to use for Decimal logical type fields.
+   * @return the configured {@link LegacySQLTypeName} for decimals.
+   */
+  public LegacySQLTypeName getBigQueryDecimalType() {
+    return LegacySQLTypeName.valueOf(getString(BIGQUERY_DECIMAL_TYPE_CONFIG));
   }
 
   /**

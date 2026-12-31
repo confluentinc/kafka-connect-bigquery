@@ -564,6 +564,82 @@ public class BigQuerySchemaConverterTest {
     assertEquals(bigQueryExpectedSchema, bigQueryTestSchema);
   }
 
+  @Test
+  public void testDecimalAsFloatByDefault() {
+    assertDecimalConvertsTo(LegacySQLTypeName.FLOAT, LegacySQLTypeName.FLOAT);
+  }
+
+  @Test
+  public void testDecimalAsNumeric() {
+    assertDecimalConvertsTo(LegacySQLTypeName.NUMERIC, LegacySQLTypeName.NUMERIC);
+  }
+
+  @Test
+  public void testDecimalAsBigNumeric() {
+    assertDecimalConvertsTo(LegacySQLTypeName.BIGNUMERIC, LegacySQLTypeName.BIGNUMERIC);
+  }
+
+  @Test
+  public void testDecimalAsString() {
+    assertDecimalConvertsTo(LegacySQLTypeName.STRING, LegacySQLTypeName.STRING);
+  }
+
+  @Test
+  public void testDecimalWithScaleExceedingNumericStillConvertsToNumeric() {
+    // A scale larger than NUMERIC can represent (9) must NOT fail the conversion or silently
+    // change the user's configured type; the connector warns but still honours the choice.
+    final String fieldName = "Decimal";
+
+    com.google.cloud.bigquery.Schema bigQueryExpectedSchema =
+        com.google.cloud.bigquery.Schema.of(
+            com.google.cloud.bigquery.Field.newBuilder(
+                fieldName,
+                LegacySQLTypeName.NUMERIC
+            ).setMode(
+                com.google.cloud.bigquery.Field.Mode.REQUIRED
+            ).build()
+        );
+
+    Schema kafkaConnectTestSchema = SchemaBuilder
+        .struct()
+        .field(fieldName, Decimal.schema(12))
+        .build();
+
+    com.google.cloud.bigquery.Schema bigQueryTestSchema =
+        new BigQuerySchemaConverter(false, false, LegacySQLTypeName.NUMERIC)
+            .convertSchema(kafkaConnectTestSchema);
+    assertEquals(bigQueryExpectedSchema, bigQueryTestSchema);
+  }
+
+  /**
+   * Converts a Decimal field using a converter configured with {@code configuredType} and asserts
+   * the resulting BigQuery column type is {@code expectedType}. Exercises the real per-instance
+   * configuration path rather than mutating the shared global registry.
+   */
+  private void assertDecimalConvertsTo(LegacySQLTypeName configuredType,
+                                       LegacySQLTypeName expectedType) {
+    final String fieldName = "Decimal";
+
+    com.google.cloud.bigquery.Schema bigQueryExpectedSchema =
+        com.google.cloud.bigquery.Schema.of(
+            com.google.cloud.bigquery.Field.newBuilder(
+                fieldName,
+                expectedType
+            ).setMode(
+                com.google.cloud.bigquery.Field.Mode.REQUIRED
+            ).build()
+        );
+
+    Schema kafkaConnectTestSchema = SchemaBuilder
+        .struct()
+        .field(fieldName, Decimal.schema(0))
+        .build();
+
+    com.google.cloud.bigquery.Schema bigQueryTestSchema =
+        new BigQuerySchemaConverter(false, false, configuredType).convertSchema(kafkaConnectTestSchema);
+    assertEquals(bigQueryExpectedSchema, bigQueryTestSchema);
+  }
+
   @Test(expected = ConversionConnectException.class)
   public void testBadDecimal() {
     final String fieldName = "Decimal";

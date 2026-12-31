@@ -72,7 +72,7 @@ public class KafkaLogicalConvertersTest {
 
     BigDecimal bigDecimal = new BigDecimal("3.14159");
 
-    BigDecimal convertedDecimal = converter.convert(bigDecimal);
+    BigDecimal convertedDecimal = (BigDecimal) converter.convert(bigDecimal);
 
     // expecting no-op
     assertEquals(bigDecimal, convertedDecimal);

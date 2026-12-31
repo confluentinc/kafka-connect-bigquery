@@ -22,8 +22,11 @@ package com.wepay.kafka.connect.bigquery.convert;
 import static org.junit.Assert.assertEquals;
 
 import com.wepay.kafka.connect.bigquery.api.KafkaSchemaRecordType;
+import com.google.cloud.bigquery.LegacySQLTypeName;
+
 import com.wepay.kafka.connect.bigquery.exception.ConversionConnectException;
 
+import org.apache.kafka.connect.data.Decimal;
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.SchemaBuilder;
 import org.apache.kafka.connect.data.Struct;
@@ -33,6 +36,7 @@ import org.apache.kafka.connect.sink.SinkRecord;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 
 import java.util.ArrayList;
@@ -779,6 +783,132 @@ public class BigQueryRecordConverterTest {
             new BigQueryRecordConverter(SHOULD_CONVERT_DOUBLE, SHOULD_CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER).convertRecord(kafkaConnectRecord, KafkaSchemaRecordType.VALUE);
     assertEquals(convertedMap.get("f1"), Base64.getEncoder().encodeToString(helloWorld));
     assertEquals(((Map)(convertedMap.get("f3"))).get("f4"), Base64.getEncoder().encodeToString(helloWorld));
+  }
+
+  @Test
+  public void testDecimalConversion() {
+    final String fieldName = Decimal.LOGICAL_NAME;
+    final BigDecimal fieldValue = BigDecimal.valueOf(10.1);
+
+    Map<String, Object> bigQueryExpectedRecord = new HashMap<>();
+    bigQueryExpectedRecord.put(fieldName, fieldValue);
+
+    Schema kafkaConnectSchema = SchemaBuilder
+        .struct()
+        .field(fieldName, Decimal.schema(fieldValue.scale()))
+        .build();
+
+    Struct kafkaConnectStruct = new Struct(kafkaConnectSchema);
+    kafkaConnectStruct.put(fieldName, fieldValue);
+    SinkRecord kafkaConnectRecord = spoofSinkRecord(kafkaConnectSchema, kafkaConnectStruct, false);
+
+    Map<String, Object> bigQueryTestRecord =
+        new BigQueryRecordConverter(SHOULD_CONVERT_DOUBLE, SHOULD_CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER)
+            .convertRecord(kafkaConnectRecord, KafkaSchemaRecordType.VALUE);
+    assertEquals(bigQueryExpectedRecord, bigQueryTestRecord);
+  }
+
+  @Test
+  public void testDecimalConversionAsString() {
+    final String fieldName = Decimal.LOGICAL_NAME;
+    final BigDecimal fieldValue = new BigDecimal("12345.6789");
+
+    Map<String, Object> bigQueryExpectedRecord = new HashMap<>();
+    bigQueryExpectedRecord.put(fieldName, "12345.6789");
+
+    Schema kafkaConnectSchema = SchemaBuilder
+        .struct()
+        .field(fieldName, Decimal.schema(fieldValue.scale()))
+        .build();
+
+    Struct kafkaConnectStruct = new Struct(kafkaConnectSchema);
+    kafkaConnectStruct.put(fieldName, fieldValue);
+    SinkRecord kafkaConnectRecord = spoofSinkRecord(kafkaConnectSchema, kafkaConnectStruct, false);
+
+    Map<String, Object> bigQueryTestRecord =
+        new BigQueryRecordConverter(
+            SHOULD_CONVERT_DOUBLE, SHOULD_CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER, LegacySQLTypeName.STRING)
+            .convertRecord(kafkaConnectRecord, KafkaSchemaRecordType.VALUE);
+    assertEquals(bigQueryExpectedRecord, bigQueryTestRecord);
+  }
+
+  @Test
+  public void testDecimalConversionAsNumericPreservesBigDecimal() {
+    final String fieldName = Decimal.LOGICAL_NAME;
+    final BigDecimal fieldValue = new BigDecimal("12345.6789");
+
+    // NUMERIC/BIGNUMERIC keep the BigDecimal value as-is; the representation is the user's choice.
+    Map<String, Object> bigQueryExpectedRecord = new HashMap<>();
+    bigQueryExpectedRecord.put(fieldName, fieldValue);
+
+    Schema kafkaConnectSchema = SchemaBuilder
+        .struct()
+        .field(fieldName, Decimal.schema(fieldValue.scale()))
+        .build();
+
+    Struct kafkaConnectStruct = new Struct(kafkaConnectSchema);
+    kafkaConnectStruct.put(fieldName, fieldValue);
+    SinkRecord kafkaConnectRecord = spoofSinkRecord(kafkaConnectSchema, kafkaConnectStruct, false);
+
+    Map<String, Object> bigQueryTestRecord =
+        new BigQueryRecordConverter(
+            SHOULD_CONVERT_DOUBLE, SHOULD_CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER, LegacySQLTypeName.NUMERIC)
+            .convertRecord(kafkaConnectRecord, KafkaSchemaRecordType.VALUE);
+    assertEquals(bigQueryExpectedRecord, bigQueryTestRecord);
+  }
+
+  @Test
+  public void testDecimalConversionWithScaleExceedingNumericStillConverts() {
+    // Scale 12 exceeds NUMERIC's max scale (9). BigQuery will reject the value at write time, but
+    // conversion must still succeed and preserve the user's configured mapping rather than failing
+    // or silently coercing the value -- the connector never mangles the data to fit.
+    final String fieldName = Decimal.LOGICAL_NAME;
+    final BigDecimal fieldValue = new BigDecimal("1.123456789012");
+
+    Map<String, Object> bigQueryExpectedRecord = new HashMap<>();
+    bigQueryExpectedRecord.put(fieldName, fieldValue);
+
+    Schema kafkaConnectSchema = SchemaBuilder
+        .struct()
+        .field(fieldName, Decimal.schema(fieldValue.scale()))
+        .build();
+
+    Struct kafkaConnectStruct = new Struct(kafkaConnectSchema);
+    kafkaConnectStruct.put(fieldName, fieldValue);
+    SinkRecord kafkaConnectRecord = spoofSinkRecord(kafkaConnectSchema, kafkaConnectStruct, false);
+
+    Map<String, Object> bigQueryTestRecord =
+        new BigQueryRecordConverter(
+            SHOULD_CONVERT_DOUBLE, SHOULD_CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER, LegacySQLTypeName.NUMERIC)
+            .convertRecord(kafkaConnectRecord, KafkaSchemaRecordType.VALUE);
+    assertEquals(bigQueryExpectedRecord, bigQueryTestRecord);
+  }
+
+  @Test
+  public void testDecimalInArrayConvertsAsString() {
+    // A Decimal nested inside an ARRAY must be routed through the configured decimal converter --
+    // not only top-level struct fields. Here STRING mapping should produce plain-string elements.
+    final String fieldName = "decimals";
+    final BigDecimal first = new BigDecimal("1.123456789012");
+    final BigDecimal second = new BigDecimal("2.5");
+
+    Schema kafkaConnectSchema = SchemaBuilder
+        .struct()
+        .field(fieldName, SchemaBuilder.array(Decimal.schema(first.scale())).build())
+        .build();
+
+    Struct kafkaConnectStruct = new Struct(kafkaConnectSchema);
+    kafkaConnectStruct.put(fieldName, Arrays.asList(first, second));
+    SinkRecord kafkaConnectRecord = spoofSinkRecord(kafkaConnectSchema, kafkaConnectStruct, false);
+
+    Map<String, Object> bigQueryExpectedRecord = new HashMap<>();
+    bigQueryExpectedRecord.put(fieldName, Arrays.asList("1.123456789012", "2.5"));
+
+    Map<String, Object> bigQueryTestRecord =
+        new BigQueryRecordConverter(
+            SHOULD_CONVERT_DOUBLE, SHOULD_CONVERT_DEBEZIUM_TIMESTAMP_TO_INTEGER, LegacySQLTypeName.STRING)
+            .convertRecord(kafkaConnectRecord, KafkaSchemaRecordType.VALUE);
+    assertEquals(bigQueryExpectedRecord, bigQueryTestRecord);
   }
 
   private static SinkRecord spoofSinkRecord(Schema schema, Object struct, boolean isKey) {
